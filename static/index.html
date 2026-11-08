@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>喵喵牌 · 好友联机</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="page-shell">
+    <header class="topbar">
+      <div class="brand-mark">🐾</div>
+      <div>
+        <div class="brand-title">喵喵牌</div>
+        <div class="brand-subtitle">CAT CARD BATTLE · FRIEND ROOM</div>
+      </div>
+      <span class="version">双人联机测试版 0.4</span>
+    </header>
+
+    <section id="lobby" class="panel lobby-panel">
+      <div class="hero-cat">🐱</div>
+      <p class="eyebrow">TWO PLAYER ONLINE</p>
+      <h1>和朋友来一场喵喵对决</h1>
+      <p class="intro">创建房间，把六位邀请码发给朋友。两个人进入同一个房间后，房主即可开始游戏。</p>
+      <label class="field-label" for="nickname">你的昵称</label>
+      <input id="nickname" class="text-input" maxlength="16" placeholder="给自己起个名字" value="喵星人">
+      <div class="action-grid">
+        <button id="createBtn" class="primary-btn">创建房间 <span>＋</span></button>
+        <div class="join-box">
+          <input id="roomCode" class="text-input code-input" inputmode="numeric" maxlength="6" placeholder="输入 6 位邀请码">
+          <button id="joinBtn" class="secondary-btn">加入好友房间</button>
+        </div>
+      </div>
+      <p id="lobbyMessage" class="message" aria-live="polite"></p>
+      <div class="feature-note"><span>✦</span> 游戏操作由服务器结算；双方只会收到自己的手牌。</div>
+    </section>
+
+    <section id="room" class="panel room-panel hidden">
+      <div class="room-heading">
+        <div>
+          <p class="eyebrow">YOUR PRIVATE ROOM</p>
+          <h2 id="roomTitle">等待好友加入</h2>
+        </div>
+        <span id="connectionBadge" class="connection-badge">连接中</span>
+      </div>
+
+      <div class="invite-card">
+        <div>
+          <span class="small-label">房间邀请码</span>
+          <div id="roomCodeDisplay" class="room-code">------</div>
+        </div>
+        <button id="copyBtn" class="copy-btn">复制邀请码</button>
+      </div>
+
+      <div id="roomLobby">
+        <div class="seats">
+          <article class="seat-card">
+            <div class="seat-avatar">😺</div>
+            <div class="seat-info">
+              <span class="small-label">玩家 1 · 房主</span>
+              <strong id="playerOne">等待中</strong>
+              <span id="statusOne" class="player-status">未连接</span>
+            </div>
+          </article>
+          <div class="versus">VS</div>
+          <article class="seat-card">
+            <div class="seat-avatar guest-avatar">🐱</div>
+            <div class="seat-info">
+              <span class="small-label">玩家 2 · 好友</span>
+              <strong id="playerTwo">等待好友加入</strong>
+              <span id="statusTwo" class="player-status">空位</span>
+            </div>
+          </article>
+        </div>
+        <div id="readyMessage" class="ready-message">把邀请码发给朋友，等 TA 加入吧！</div>
+        <button id="startGameBtn" class="primary-btn start-game-btn hidden">开始游戏</button>
+      </div>
+
+      <section id="gameView" class="game-view hidden">
+        <div class="game-toolbar">
+          <div>
+            <div class="eyebrow">LIVE MATCH</div>
+            <div id="turnLabel" class="turn-label">等待游戏状态</div>
+          </div>
+          <div class="phase-pill" id="phaseBadge">功能牌阶段</div>
+        </div>
+
+        <div class="player-strip opponent-strip">
+          <div class="player-avatar">🐱</div>
+          <div class="player-main">
+            <strong id="opponentName">对手</strong>
+            <span id="opponentMeta">手牌 0 张</span>
+          </div>
+          <div class="score-chip"><span>得分</span><strong id="opponentScore">0</strong></div>
+        </div>
+
+        <div class="board-heading">
+          <strong>喵喵棋盘</strong>
+          <span>点击空格放置选中的数字牌</span>
+        </div>
+        <div id="cupBoard" class="cup-board"></div>
+
+        <div class="player-strip self-strip">
+          <div class="player-avatar">😺</div>
+          <div class="player-main">
+            <strong id="selfName">你</strong>
+            <span id="selfMeta">手牌 0 张</span>
+          </div>
+          <div class="score-chip"><span>得分</span><strong id="selfScore">0</strong></div>
+        </div>
+
+        <div class="hand-heading">
+          <div>
+            <strong>你的手牌</strong>
+            <span id="handCount" class="muted-text">0 张</span>
+          </div>
+          <span id="handHint" class="muted-text">轮到你时可以操作</span>
+        </div>
+        <div id="handCards" class="hand-cards"></div>
+
+        <div class="game-actions">
+          <button id="drawBtn" class="secondary-btn">摸一张数字牌</button>
+          <button id="endFunctionBtn" class="primary-btn">结束功能牌阶段</button>
+        </div>
+
+        <div id="pendingPanel" class="pending-panel hidden"></div>
+
+        <div class="game-bottom-grid">
+          <section class="log-panel">
+            <div class="section-heading">对局记录</div>
+            <div id="eventLog" class="event-log"></div>
+          </section>
+          <section class="debug-panel">
+            <div class="section-heading">牌堆状态</div>
+            <div class="deck-stats">
+              <div><span>数字牌堆</span><strong id="numberDeckCount">0</strong></div>
+              <div><span>功能牌堆</span><strong id="functionDeckCount">0</strong></div>
+              <div><span>弃牌堆</span><strong id="discardCount">0</strong></div>
+              <div><span>爆牌区</span><strong id="burnedCount">0</strong></div>
+            </div>
+          </section>
+        </div>
+
+        <div id="gameOverPanel" class="game-over hidden"></div>
+      </section>
+
+      <p id="actionMessage" class="action-message" aria-live="polite"></p>
+      <button id="backBtn" class="text-btn">返回大厅</button>
+    </section>
+
+    <footer>好友房间 · 双人模式 · FastAPI + WebSocket</footer>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
