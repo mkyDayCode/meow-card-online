@@ -5,11 +5,16 @@
 
 实现约定：
 - 数字牌实体数量尚未由规则 PDF 给出；默认使用 card_catalog 的开发占位数量。
-- 8 个格子的初始颜色由调用方提供；未提供时均为 normal。
+- 开局发牌按已确认的原版规则：先手 1 功能牌 + 2 数字牌；后手 1 功能牌 + 3 数字牌。
+- 棋盘为 3×3 九宫格：中央是发牌区（不参与计分、不可放牌），周围 8 个位置为有效杯位。
+  默认颜色构成为 4 个彩色杯（红/蓝/绿/黄各 1）+ 4 个白色普通杯；
+  具体位置原版未确认，因此默认按 seed 随机排列，并允许调用方通过 cup_colors 覆盖。
 - 否决喵响应当前实现为单层响应窗口。PDF 未说明否决喵能否再被否决，
   因此暂不开放“反否决链”，避免擅自增加规则。
 - 顺手牵喵从打出本张顺手牵喵之前的最近 5 张功能牌中随机抽取，
   避免把当前正在结算的顺手牵喵本身抽回手牌。
+- 已确认：每回合开始时补 1 张功能牌，但双方各自的第一个回合不补
+  （turn_start_function_grant = 1，turn_start_function_grant_skips_first_turn = True）。
 """
 from __future__ import annotations
 
@@ -27,6 +32,22 @@ from card_catalog import (
 
 HAND_LIMIT = int(GAME_RULES["hand_limit"])
 CUP_COUNT = int(GAME_RULES["win_condition"]["filled_cups"])
+TURN_START_FUNCTION_GRANT = int(GAME_RULES["turn_start_function_grant"])
+TURN_START_GRANT_SKIPS_FIRST_TURN = bool(
+    GAME_RULES["turn_start_function_grant_skips_first_turn"]
+)
+
+# 已确认的棋盘规格：3×3 九宫格，中央为发牌区，其余 8 个位置是有效杯位。
+GRID_SIZE = 3
+GRID_CENTER_SLOT = GRID_SIZE * GRID_SIZE // 2  # 4
+# 杯位在九宫格中的格子序号，按 cups 索引顺序一一对应。
+# 原版未给出固定的杯位排列，因此保留为可配置项，仅影响前端摆放。
+CUP_GRID_SLOTS: tuple[int, ...] = (0, 1, 2, 3, 5, 6, 7, 8)
+
+# 已确认的杯子构成：红、蓝、绿、黄各 1 个彩色杯 + 4 个白色普通杯。
+DEFAULT_CUP_COLORS: tuple[str, ...] = (
+    "red", "blue", "green", "yellow", "normal", "normal", "normal", "normal",
+)
 
 FUNCTION_CODES = {
     "FUN_SKIP": "跳过喵",
@@ -43,6 +64,7 @@ FUNCTION_CODES = {
     "FUN_EXCITE": "兴奋喵",
 }
 VALID_GRID_COLORS = {color.value for color in CardColor} | {"normal", "white"}
+COLOR_SHIFT_CHOICES = tuple(color.value for color in CardColor) + ("normal",)
 
 
 class GameRuleError(ValueError):
@@ -54,6 +76,8 @@ class PlayerState:
     player_id: str
     nickname: str
     hand: list[PhysicalCard] = field(default_factory=list)
+    # 该玩家已经开始的回合数，用于“各自的第一个回合不补功能牌”的判定。
+    turns_started: int = 0
     skip_function_phase_next: bool = False
     skip_number_phase_next: bool = False
 
@@ -114,6 +138,8 @@ class GameState:
     turn_number: int = 1
     game_over: bool = False
     winner_id: Optional[str] = None
+    # 引擎产生的回合流程提示，由房间层取出写入事件日志，避免引擎依赖房间对象。
+    turn_notices: list[str] = field(default_factory=list)
     rng: random.Random = field(default_factory=random.Random, repr=False)
 
     @classmethod
@@ -140,6 +166,11 @@ class GameState:
         rng.shuffle(number_deck)
         rng.shuffle(function_deck)
 
+        if cup_colors is None:
+            # 原版未确认杯位的固定排列：只保证 4 彩色 + 4 白色，位置随机且同 seed 可复现。
+            cup_colors = list(DEFAULT_CUP_COLORS)
+            rng.shuffle(cup_colors)
+
         cups = [
             CupState(index=i, color=(cup_colors[i] if cup_colors else "normal"))
             for i in range(CUP_COUNT)
@@ -162,12 +193,22 @@ class GameState:
             rng=rng,
         )
 
-        # 开局发牌：先手 2 数字 + 1 功能；后手 3 数字 + 1 功能。
-        state._deal_initial(player_one_id, number_count=2, function_count=1)
-        state._deal_initial(player_two_id, number_count=3, function_count=1)
+        # 开局发牌（已确认）：先手 1 功能 + 2 数字；后手 1 功能 + 3 数字。
+        first_spec = GAME_RULES["initial_hand"]["first_player"]
+        second_spec = GAME_RULES["initial_hand"]["second_player"]
+        state._deal_initial(
+            player_one_id,
+            number_count=int(first_spec["number_cards"]),
+            function_count=int(first_spec["function_cards"]),
+        )
+        state._deal_initial(
+            player_two_id,
+            number_count=int(second_spec["number_cards"]),
+            function_count=int(second_spec["function_cards"]),
+        )
 
-        # 第一个回合开始时，按规则额外发放 1 张功能牌。
-        state._begin_turn(player_one_id, grant_turn_function=True)
+        # 先手首回合固定从功能牌阶段开始：即使只有否决喵，也由玩家主动结束该阶段。
+        state._begin_turn(player_one_id, auto_end_function=False)
         return state
 
     def _opponent_id(self, player_id: str) -> str:
@@ -176,8 +217,22 @@ class GameState:
         return next(pid for pid in self.player_order if pid != player_id)
 
     def _deal_initial(self, player_id: str, *, number_count: int, function_count: int) -> None:
-        self._receive_from_deck(player_id, self.number_deck, number_count)
-        self._receive_from_deck(player_id, self.function_deck, function_count)
+        self._deal_initial_from_deck(player_id, self.number_deck, number_count, "数字牌堆")
+        self._deal_initial_from_deck(player_id, self.function_deck, function_count, "功能牌堆")
+
+    def _deal_initial_from_deck(
+        self,
+        player_id: str,
+        deck: list[PhysicalCard],
+        count: int,
+        deck_label: str,
+    ) -> None:
+        """开局发牌必须足量；牌堆不足时抛出规则错误而不是静默少发。"""
+        if len(deck) < count:
+            raise GameRuleError(
+                f"{deck_label}不足：需要 {count} 张，实际只剩 {len(deck)} 张"
+            )
+        self._receive_from_deck(player_id, deck, count)
 
     def _receive_from_deck(
         self,
@@ -203,28 +258,46 @@ class GameState:
             "burned_cards": burned,
         }
 
-    def _begin_turn(self, player_id: str, *, grant_turn_function: bool) -> None:
+    def _begin_turn(self, player_id: str, *, auto_end_function: bool = True) -> None:
         self.current_player_id = player_id
         self.number_plays_remaining = 1
         self.pending_action = None
         self.pending_choice = None
 
-        if grant_turn_function:
-            self._receive_from_deck(player_id, self.function_deck, 1)
-
         player = self.players[player_id]
+        player.turns_started += 1
+        # 每回合开始补 1 张功能牌；双方各自的第一个回合不补。
+        if TURN_START_FUNCTION_GRANT and not (
+            TURN_START_GRANT_SKIPS_FIRST_TURN and player.turns_started == 1
+        ):
+            self._receive_from_deck(player_id, self.function_deck, TURN_START_FUNCTION_GRANT)
+
         self.skip_function_this_turn = player.skip_function_phase_next
         self.skip_number_this_turn = player.skip_number_phase_next
         player.skip_function_phase_next = False
         player.skip_number_phase_next = False
 
+        if self.skip_function_this_turn and self.skip_number_this_turn:
+            self.turn_notices.append(
+                f"轮到 {player.nickname}（第 {self.turn_number} 回合），"
+                "但功能牌阶段和数字牌阶段均被跳过"
+            )
+            self._advance_turn()
+            return
+
+        notice = f"轮到 {player.nickname}（第 {self.turn_number} 回合）"
+        if self.skip_function_this_turn:
+            notice += "，跳过功能牌阶段"
+        elif self.skip_number_this_turn:
+            notice += "，跳过数字牌阶段"
+        self.turn_notices.append(notice)
+
         if self.skip_function_this_turn:
             self.phase = "number"
-            if self.skip_number_this_turn:
-                self._advance_turn()
         else:
             self.phase = "function"
-            self._maybe_auto_end_function_phase(player_id)
+            if auto_end_function:
+                self._maybe_auto_end_function_phase(player_id)
 
     def _advance_turn(self) -> None:
         if self.game_over:
@@ -232,7 +305,7 @@ class GameState:
         next_index = (self.player_order.index(self.current_player_id) + 1) % 2
         next_player = self.player_order[next_index]
         self.turn_number += 1
-        self._begin_turn(next_player, grant_turn_function=True)
+        self._begin_turn(next_player)
 
     def _ensure_active(self, player_id: str, *, phase: Optional[str] = None) -> None:
         if self.game_over:
@@ -274,6 +347,12 @@ class GameState:
         self.function_history.append(PlayedFunction(player_id, card))
         self.function_history = self.function_history[-5:]
 
+    def _require_cup_index(self, value: Any, message: str) -> int:
+        """只接受 8 个有效杯位的索引；中央发牌区不在 cups 中。"""
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value < CUP_COUNT:
+            raise GameRuleError(message)
+        return value
+
     def _validate_function_params(
         self,
         player_id: str,
@@ -282,21 +361,18 @@ class GameState:
     ) -> None:
         opponent_id = self._opponent_id(player_id)
         if effect_key == "change_grid_to_another_color_or_normal":
-            index = params.get("cup_index")
-            new_color = params.get("new_color")
-            if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < CUP_COUNT:
-                raise GameRuleError("变色喵需要选择 1～8 号格子")
-            if new_color not in VALID_GRID_COLORS:
-                raise GameRuleError("变色喵目标颜色无效")
-            if self.cups[index].color == new_color:
-                raise GameRuleError("目标格子已经是这个颜色")
+            self._require_cup_index(
+                params.get("cup_index"), "变色喵需要选择 1～8 号杯位"
+            )
+            if "new_color" in params:
+                raise GameRuleError("变色喵的颜色由系统随机选择，不能指定")
         elif effect_key in {
             "reduce_opponent_placed_cat_to_one_point",
             "discard_card_from_any_occupied_cup",
         }:
-            index = params.get("cup_index")
-            if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < CUP_COUNT:
-                raise GameRuleError("需要选择 1～8 号格子")
+            index = self._require_cup_index(
+                params.get("cup_index"), "需要选择 1～8 号杯位"
+            )
             cup = self.cups[index]
             if not cup.occupied:
                 raise GameRuleError("必须选择一个已经放置喵的格子")
@@ -341,9 +417,16 @@ class GameState:
             return False
         if self._has_playable_function_card(player_id):
             return False
+        nickname = self.players[player_id].nickname
         if self.skip_number_this_turn:
+            self.turn_notices.append(
+                f"{nickname} 没有可主动打出的功能牌，且数字牌阶段被跳过，回合结束"
+            )
             self._advance_turn()
         else:
+            self.turn_notices.append(
+                f"{nickname} 没有可主动打出的功能牌，自动进入数字牌阶段"
+            )
             self.phase = "number"
         return True
 
@@ -525,7 +608,9 @@ class GameState:
         if effect == "change_grid_to_another_color_or_normal":
             cup = self.cups[params["cup_index"]]
             old_color = cup.color
-            cup.color = params["new_color"]
+            current_color = "normal" if old_color == "white" else old_color
+            candidates = [color for color in COLOR_SHIFT_CHOICES if color != current_color]
+            cup.color = self.rng.choice(candidates)
             return {
                 "effect": effect,
                 "cup_index": cup.index,
@@ -627,8 +712,7 @@ class GameState:
 
     def play_number_card(self, player_id: str, instance_id: str, cup_index: int) -> dict[str, Any]:
         self._ensure_active(player_id, phase="number")
-        if not isinstance(cup_index, int) or isinstance(cup_index, bool) or not 0 <= cup_index < CUP_COUNT:
-            raise GameRuleError("请选择 1～8 号格子")
+        cup_index = self._require_cup_index(cup_index, "请选择 1～8 号杯位")
         cup = self.cups[cup_index]
         if cup.occupied:
             raise GameRuleError("这个格子已经放置了喵")
@@ -674,6 +758,23 @@ class GameState:
             "burned": result["burned"],
             "cards": [c.to_dict() for c in result["received_cards"]],
             "next_player_id": self.current_player_id,
+        }
+
+    def end_game_by_forfeit(self, loser_id: str) -> dict[str, Any]:
+        """发起结束游戏的一方立刻判负，对手获胜。"""
+        if self.game_over:
+            raise GameRuleError("对局已经结束")
+        if loser_id not in self.player_order:
+            raise GameRuleError("玩家不在此对局中")
+        self.game_over = True
+        self.phase = "finished"
+        self.winner_id = next(
+            player_id for player_id in self.player_order if player_id != loser_id
+        )
+        return {
+            "status": "game_over",
+            "score": self.calculate_scores(),
+            "winner_id": self.winner_id,
         }
 
     def _finish_game(self) -> None:
@@ -730,9 +831,16 @@ class GameState:
                 }
                 for p in (self.players[pid] for pid in self.player_order)
             ],
+            "board": {
+                "grid_size": GRID_SIZE,
+                "center_slot": GRID_CENTER_SLOT,
+                "center_role": "deal_area",
+                "cup_slots": list(CUP_GRID_SLOTS),
+            },
             "cups": [
                 {
                     "index": cup.index,
+                    "slot": CUP_GRID_SLOTS[cup.index],
                     "color": cup.color,
                     "occupied": cup.occupied,
                     "placed_by": cup.placed_by,

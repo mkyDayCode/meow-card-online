@@ -46,21 +46,25 @@ def give(game, player_id, *codes):
 
 
 class EffectEngineTests(unittest.TestCase):
-    def test_initial_deal_and_turn_start_function_grant(self):
+    def test_initial_deal_matches_confirmed_rules(self):
         game = GameState.new_game("a", "A", "b", "B", seed=5)
         self.assertEqual(
             sum(c.kind == CardKind.NUMBER for c in game.players["a"].hand), 2
         )
-        # 先手初始 1 张功能牌，回合开始再额外获得 1 张。
+        # 已确认：先手开局 1 张功能牌 + 2 张数字牌，回合开始不再额外补牌。
         self.assertEqual(
-            sum(c.kind == CardKind.FUNCTION for c in game.players["a"].hand), 2
+            sum(c.kind == CardKind.FUNCTION for c in game.players["a"].hand), 1
         )
+        self.assertEqual(len(game.players["a"].hand), 3)
         self.assertEqual(
             sum(c.kind == CardKind.NUMBER for c in game.players["b"].hand), 3
         )
         self.assertEqual(
             sum(c.kind == CardKind.FUNCTION for c in game.players["b"].hand), 1
         )
+        self.assertEqual(len(game.players["b"].hand), 4)
+        self.assertEqual(len(game.number_deck), 24 - 5)
+        self.assertEqual(len(game.function_deck), 27 - 2)
 
     def test_skip_cat_skips_opponents_next_number_phase(self):
         game = fresh_game()
@@ -186,14 +190,20 @@ class EffectEngineTests(unittest.TestCase):
         self.assertEqual(len(game.function_history), 3)  # 2 张未被抽走的旧牌 + 当前顺手牵喵
         self.assertEqual(len(game.discard_pile), 3)  # 当前顺手牵喵 + 2 张未被抽走的旧牌
 
-    def test_color_shift_changes_selected_grid_color(self):
+    def test_color_shift_randomly_changes_selected_grid_color(self):
         game = fresh_game(cup_colors=["red"] + ["normal"] * 7)
         color = give(game, "p1", "FUN_COLOR_SHIFT")[0]
-        result = game.play_function(
-            "p1", color.instance_id, params={"cup_index": 0, "new_color": "blue"}
-        )
-        self.assertEqual(result["new_color"], "blue")
-        self.assertEqual(game.cups[0].color, "blue")
+        with self.assertRaisesRegex(GameRuleError, "系统随机选择"):
+            game.play_function(
+                "p1", color.instance_id, params={"cup_index": 0, "new_color": "blue"}
+            )
+
+        result = game.play_function("p1", color.instance_id, params={"cup_index": 0})
+        self.assertEqual(result["old_color"], "red")
+        self.assertIn(result["new_color"], {"red", "blue", "green", "yellow", "normal"})
+        self.assertNotEqual(result["new_color"], "red")
+        self.assertEqual(game.cups[0].color, result["new_color"])
+        self.assertTrue(all(cup.color == "normal" for cup in game.cups[1:]))
 
     def test_bankrupt_discards_all_number_cards_from_both_hands(self):
         game = fresh_game()

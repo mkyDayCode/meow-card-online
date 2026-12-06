@@ -147,7 +147,7 @@ FUNCTION_CARDS: tuple[CardDefinition, ...] = (
     ),
     CardDefinition(
         code="FUN_COLOR_SHIFT", name="变色喵", kind=CardKind.FUNCTION,
-        description="指定一个格子，将其改为其他颜色，也可以改为普通格（白色/无颜色格）。",
+        description="指定一个格子，由系统随机改为其他颜色，也可能改为普通格（白色/无颜色格）。",
         effect_key="change_grid_to_another_color_or_normal", target="grid",
         timing="functional_phase", counterable=True, official_copies=2,
     ),
@@ -198,7 +198,18 @@ GAME_RULES = {
         "first_player": {"number_cards": 2, "function_cards": 1},
         "second_player": {"number_cards": 3, "function_cards": 1},
     },
+    # 已确认：每回合开始补 1 张功能牌；双方各自的第一个回合不补。
     "turn_start_function_grant": 1,
+    "turn_start_function_grant_skips_first_turn": True,
+    "board": {
+        "grid_size": 3,
+        "center_slot": 4,
+        "center_role": "deal_area",
+        "cup_slots": [0, 1, 2, 3, 5, 6, 7, 8],
+        "cup_slots_configurable": True,
+        "colored_cups": {"red": 1, "blue": 1, "green": 1, "yellow": 1},
+        "normal_cups": 4,
+    },
     "hand_limit": 10,
     "round_flow": ["functional_card_phase", "number_card_phase"],
     "functional_phase": {
@@ -265,6 +276,9 @@ def get_catalog() -> dict:
             "功能牌合计 27 张。",
             "数字牌的颜色和数值牌面已定义为 4 色 × 1～6；PDF 未说明数字牌实体张数。",
             "默认牌库中的数字牌每种牌面暂放 1 张，仅作开发占位；因此默认牌库总张数不是官方总张数。",
+            "已确认棋盘为 3×3：中央为发牌区，周围 8 个有效杯位（4 彩色 + 4 白色）。",
+            "杯位在九宫格中的具体位置原版未确认，按可配置项处理，不作为固定规则。",
+            "已确认：每回合开始补 1 张功能牌，但双方各自的第一个回合不补；手牌已满时该牌直接爆牌。",
         ],
     }
 
