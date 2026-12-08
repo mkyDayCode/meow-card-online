@@ -22,7 +22,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from card_catalog import (
+from app.card_catalog import (
     CardColor,
     CardKind,
     PhysicalCard,

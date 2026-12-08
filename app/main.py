@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import asyncio
 import json
@@ -9,6 +9,7 @@ import string
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Dict, Optional, Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
@@ -16,11 +17,12 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from card_catalog import build_deck, get_catalog, CardKind, OFFICIAL_FUNCTION_COPIES
-from effect_engine import GameState, GameRuleError
+from app.card_catalog import build_deck, get_catalog, CardKind, OFFICIAL_FUNCTION_COPIES
+from app.effect_engine import GameState, GameRuleError
 
+STATIC_DIR = str(Path(__file__).resolve().parent.parent / "static")
 app = FastAPI(title="喵喵牌 · 双人联机", version="0.6.0")
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 @app.on_event("startup")
@@ -28,9 +30,9 @@ def _warm_up_ai() -> None:
     """后台预热 RAG（加载嵌入模型、连接 Milvus），避免第一次问答的冷启动等待。"""
     def _warm() -> None:
         try:
-            from rag.embedding import embedding_service
+            from app.rag.embedding import embedding_service
             embedding_service.get_embeddings(["预热"])
-            from rag.milvus_client import MilvusManager
+            from app.rag.milvus_client import MilvusManager
             MilvusManager().init_collection()
         except Exception:
             # RAG 依赖或 Milvus 未就绪时不影响游戏本体启动
@@ -568,7 +570,7 @@ def process_game_action(room: Room, player: Player, message: dict[str, Any]) -> 
 
 @app.get("/")
 async def index():
-    return FileResponse("static/index.html")
+    return FileResponse(str(Path(__file__).resolve().parent.parent / "static/index.html"))
 
 
 @app.get("/api/health")
@@ -586,7 +588,7 @@ def sanitize_ai_id(value: Optional[str], prefix: str) -> str:
 async def ai_status():
     """检查本地 RAG 知识库是否可用，并返回已入库文档数量。"""
     try:
-        from rag.knowledge import knowledge_status
+        from app.rag.knowledge import knowledge_status
     except ImportError as exc:
         return {"available": False, "detail": f"RAG 依赖未安装：{exc}"}
     return knowledge_status()
@@ -605,7 +607,7 @@ async def ai_chat(request: AiChatRequest):
         )
 
     try:
-        from rag.chat import stream_chat
+        from app.rag.chat import stream_chat
     except ImportError as exc:
         raise HTTPException(status_code=503, detail=f"RAG 依赖未安装：{exc}")
 
@@ -627,24 +629,24 @@ async def ai_chat(request: AiChatRequest):
 
 @app.get("/knowledge")
 async def knowledge_page():
-    return FileResponse("static/knowledge.html")
+    return FileResponse(str(Path(__file__).resolve().parent.parent / "static/knowledge.html"))
 
 
 @app.get("/api/knowledge/documents")
 async def knowledge_documents():
-    from rag.knowledge import list_documents
+    from app.rag.knowledge import list_documents
     return await list_documents()
 
 
 @app.post("/api/knowledge/documents")
 async def knowledge_upload(file: UploadFile = File(...)):
-    from rag.knowledge import upload_document
+    from app.rag.knowledge import upload_document
     return await upload_document(file)
 
 
 @app.delete("/api/knowledge/documents/{filename}")
 async def knowledge_delete(filename: str):
-    from rag.knowledge import delete_document
+    from app.rag.knowledge import delete_document
     return await delete_document(filename)
 
 

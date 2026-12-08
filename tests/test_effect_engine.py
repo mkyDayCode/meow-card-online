@@ -1,7 +1,7 @@
-import unittest
+﻿import unittest
 
-from card_catalog import CardKind, build_deck
-from effect_engine import (
+from app.card_catalog import CardKind, build_deck
+from app.effect_engine import (
     CUP_COUNT,
     GameRuleError,
     GameState,

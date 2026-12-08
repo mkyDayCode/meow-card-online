@@ -1,8 +1,8 @@
-import unittest
+﻿import unittest
 
-from card_catalog import build_deck
-from effect_engine import GameRuleError
-from main import Player, Room, process_game_action, rps_payload
+from app.card_catalog import build_deck
+from app.effect_engine import GameRuleError
+from app.main import Player, Room, process_game_action, rps_payload
 
 
 SAFE_FUNCTION_EFFECTS = {

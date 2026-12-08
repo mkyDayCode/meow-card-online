@@ -1,4 +1,4 @@
-"""原版规则修正的自动化测试（开局发牌 / 3×3 棋盘 / 回合状态机）。
+﻿"""原版规则修正的自动化测试（开局发牌 / 3×3 棋盘 / 回合状态机）。
 
 用法：
     python test_original_rules.py
@@ -11,8 +11,8 @@
 import unittest
 from collections import Counter
 
-from card_catalog import CardKind, build_deck
-from effect_engine import (
+from app.card_catalog import CardKind, build_deck
+from app.effect_engine import (
     CUP_COUNT,
     CUP_GRID_SLOTS,
     GRID_CENTER_SLOT,

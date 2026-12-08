@@ -1,4 +1,4 @@
-"""房间实时聊天功能测试。
+﻿"""房间实时聊天功能测试。
 
 用法：
     python -m unittest -v test_chat.py
@@ -9,7 +9,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from main import app, normalize_chat_text
+from app.main import app, normalize_chat_text
 
 
 def create_room_with_two_players(client, host_name="Alice", guest_name="Bob"):

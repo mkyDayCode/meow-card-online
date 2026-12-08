@@ -57,14 +57,14 @@ source .venv/bin/activate
 .venv\Scripts\Activate.ps1
 
 pip install -r requirements.txt
-uvicorn main:app --reload
+uvicorn app.main:app --reload
 ```
 
 浏览器打开 <http://127.0.0.1:8000>。
 
 首次入库文档时会下载本地嵌入模型 `BAAI/bge-m3`（约 2GB，CPU 推理），需要等待一段时间。
 
-局域网联机时使用 `uvicorn main:app --host 0.0.0.0 --port 8000`，并让双方访问同一服务器地址（不能各自使用 `127.0.0.1`）。语音在局域网 IP 的 HTTP 地址下无法申请麦克风，需要 HTTPS。
+局域网联机时使用 `uvicorn app.main:app --host 0.0.0.0 --port 8000`，并让双方访问同一服务器地址（不能各自使用 `127.0.0.1`）。语音在局域网 IP 的 HTTP 地址下无法申请麦克风，需要 HTTPS。
 
 Docker 部署：
 
@@ -125,11 +125,11 @@ docker compose up -d
 ## 测试
 
 ```bash
-python -m unittest -v test_card_catalog.py test_effect_engine.py test_original_rules.py test_room_integration.py test_websocket_protocol.py test_chat.py
+python -m unittest discover -s tests -v
 ```
 
 ## 说明
 
 房间与对局状态保存在单进程内存中，服务重启后房间消失；断线重连仅保留在当前进程内。正式上线前需增加持久化、房间过期清理与访问限流。
 
-更多细节见 [`CARD_CATALOG.md`](CARD_CATALOG.md)、[`GAME_ENGINE.md`](GAME_ENGINE.md) 和 [`WEBSOCKET_PROTOCOL.md`](WEBSOCKET_PROTOCOL.md)。
+更多细节见 [`docs/CARD_CATALOG.md`](docs/CARD_CATALOG.md)、[`docs/GAME_ENGINE.md`](docs/GAME_ENGINE.md) 和 [`docs/WEBSOCKET_PROTOCOL.md`](docs/WEBSOCKET_PROTOCOL.md)。
