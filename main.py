@@ -6,12 +6,12 @@ import os
 import re
 import secrets
 import string
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, Optional, Any
 
-import httpx
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -22,13 +22,27 @@ from effect_engine import GameState, GameRuleError
 app = FastAPI(title="喵喵牌 · 双人联机", version="0.6.0")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
+
+@app.on_event("startup")
+def _warm_up_ai() -> None:
+    """后台预热 RAG（加载嵌入模型、连接 Milvus），避免第一次问答的冷启动等待。"""
+    def _warm() -> None:
+        try:
+            from rag.embedding import embedding_service
+            embedding_service.get_embeddings(["预热"])
+            from rag.milvus_client import MilvusManager
+            MilvusManager().init_collection()
+        except Exception:
+            # RAG 依赖或 Milvus 未就绪时不影响游戏本体启动
+            pass
+
+    threading.Thread(target=_warm, daemon=True, name="rag-warmup").start()
+
 CHAT_MAX_LENGTH = 200
 CHAT_HISTORY_LIMIT = 100
 
-# SuperMew RAG 服务地址：默认 8001，避免与本游戏的 8000 端口冲突。
-RAG_BASE_URL = os.environ.get("RAG_BASE_URL", "http://127.0.0.1:8001").rstrip("/")
-RAG_CONNECT_TIMEOUT = 5.0
-RAG_READ_TIMEOUT = float(os.environ.get("RAG_TIMEOUT_SECONDS", "120"))
+# 喵喵助手的本地 RAG 依赖较重（Milvus、LangChain、嵌入模型），
+# 因此只在相关接口内延迟导入，保证游戏本体可独立启动。
 AI_QUESTION_MAX_LENGTH = 300
 AI_ID_SANITIZER = re.compile(r"[^0-9A-Za-z_-]")
 
@@ -563,33 +577,24 @@ async def health():
 
 
 def sanitize_ai_id(value: Optional[str], prefix: str) -> str:
-    """只保留安全字符，避免把任意客户端输入直接透传给 RAG 服务。"""
+    """只保留安全字符，避免把任意客户端输入直接当作存储键。"""
     cleaned = AI_ID_SANITIZER.sub("", (value or "").strip())[:48]
     return f"{prefix}_{cleaned}" if cleaned else f"{prefix}_guest"
 
 
-def rag_error_event(message: str) -> str:
-    return f"data: {json.dumps({'type': 'error', 'content': message}, ensure_ascii=False)}\n\n"
-
-
 @app.get("/api/ai/status")
 async def ai_status():
-    """检查 SuperMew 是否在线，并返回知识库文档数量供前端提示。"""
+    """检查本地 RAG 知识库是否可用，并返回已入库文档数量。"""
     try:
-        # 本机 RAG 服务不走系统代理，避免 HTTP_PROXY 把 127.0.0.1 请求转给代理。
-        async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
-            response = await client.get(f"{RAG_BASE_URL}/documents")
-        if response.status_code != 200:
-            return {"available": False, "detail": f"RAG 服务返回 {response.status_code}"}
-        documents = response.json().get("documents", [])
-        return {"available": True, "document_count": len(documents)}
-    except Exception as exc:
-        return {"available": False, "detail": f"RAG 服务不可用：{exc}"}
+        from rag.knowledge import knowledge_status
+    except ImportError as exc:
+        return {"available": False, "detail": f"RAG 依赖未安装：{exc}"}
+    return knowledge_status()
 
 
 @app.post("/api/ai/chat")
 async def ai_chat(request: AiChatRequest):
-    """把问题转发到 SuperMew 的流式问答接口，并原样透传 SSE 数据。"""
+    """在本地执行 RAG 检索并流式返回回答。"""
     message = " ".join(request.message.split())
     if not message:
         raise HTTPException(status_code=422, detail="问题不能为空")
@@ -599,36 +604,18 @@ async def ai_chat(request: AiChatRequest):
             detail=f"问题过长，最多 {AI_QUESTION_MAX_LENGTH} 个字符",
         )
 
-    payload = {
-        "message": message,
-        "user_id": sanitize_ai_id(request.client_id, "meow"),
-        "session_id": sanitize_ai_id(request.session_id, "meow-session"),
-    }
+    try:
+        from rag.chat import stream_chat
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail=f"RAG 依赖未安装：{exc}")
 
-    async def relay():
-        try:
-            timeout = httpx.Timeout(RAG_READ_TIMEOUT, connect=RAG_CONNECT_TIMEOUT)
-            async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
-                async with client.stream(
-                    "POST", f"{RAG_BASE_URL}/chat/stream", json=payload
-                ) as response:
-                    if response.status_code != 200:
-                        detail = (await response.aread()).decode("utf-8", "ignore")
-                        yield rag_error_event(
-                            f"AI 服务返回错误（{response.status_code}）：{detail[:200]}"
-                        )
-                        return
-                    async for chunk in response.aiter_raw():
-                        yield chunk
-        except httpx.HTTPError as exc:
-            yield rag_error_event(
-                f"AI 服务暂时不可用，请确认 SuperMew 已在 8001 端口启动：{exc}"
-            )
-        except Exception as exc:
-            yield rag_error_event(f"AI 问答失败：{exc}")
-
+    answer_stream = stream_chat(
+        message,
+        sanitize_ai_id(request.client_id, "meow"),
+        sanitize_ai_id(request.session_id, "meow-session"),
+    )
     return StreamingResponse(
-        relay(),
+        answer_stream,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",
@@ -636,6 +623,29 @@ async def ai_chat(request: AiChatRequest):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.get("/knowledge")
+async def knowledge_page():
+    return FileResponse("static/knowledge.html")
+
+
+@app.get("/api/knowledge/documents")
+async def knowledge_documents():
+    from rag.knowledge import list_documents
+    return await list_documents()
+
+
+@app.post("/api/knowledge/documents")
+async def knowledge_upload(file: UploadFile = File(...)):
+    from rag.knowledge import upload_document
+    return await upload_document(file)
+
+
+@app.delete("/api/knowledge/documents/{filename}")
+async def knowledge_delete(filename: str):
+    from rag.knowledge import delete_document
+    return await delete_document(filename)
 
 
 @app.get("/api/cards/catalog")

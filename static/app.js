@@ -13,10 +13,9 @@ let selectedNumberCardId = null;
 let pendingTargetCard = null;
 let chatMessages = [];
 let lastHandIds = new Set();
-let lastOpponentHandCount = null;
-let lastDeckCounts = null;
 let lastFunctionKey = null;
 let initialDealAnimated = false;
+let chatAutoCollapsed = false;
 let voiceStream = null;
 let voiceOutgoing = null;
 let voiceIncoming = null;
@@ -49,8 +48,8 @@ const COLOR_LABELS = {
   normal: "普通格", white: "普通格"
 };
 const CUP_COLOR_LABELS = {
-  red: "红色杯", blue: "蓝色杯", green: "绿色杯", yellow: "黄色杯",
-  normal: "白色普通杯", white: "白色普通杯"
+  red: "红", blue: "蓝", green: "绿", yellow: "黄",
+  normal: "普通", white: "普通"
 };
 const COLOR_HEX = {
   red: "#e87991", blue: "#579ad7", green: "#65ae85", yellow: "#e5b94d"
@@ -162,6 +161,14 @@ function renderRoom(room) {
   }
 
   updateChatAvailability();
+  // 进入对局后自动收起聊天记录，把纵向空间让给棋盘和手牌；玩家可随时手动展开。
+  if (room.game_started && !chatAutoCollapsed) {
+    chatAutoCollapsed = true;
+    setChatCollapsed(true);
+  } else if (!room.game_started && chatAutoCollapsed) {
+    chatAutoCollapsed = false;
+    setChatCollapsed(false);
+  }
 }
 
 function updateChatAvailability() {
@@ -173,6 +180,15 @@ function updateChatAvailability() {
   $("chatHint").textContent = !ready
     ? "好友加入后即可开始聊天"
     : (connected ? "实时聊天已开启" : "连接中，稍后即可发送");
+}
+
+function setChatCollapsed(collapsed) {
+  const panel = document.querySelector(".chat-panel");
+  const toggle = $("chatToggleBtn");
+  if (!panel || !toggle) return;
+  panel.classList.toggle("collapsed", collapsed);
+  toggle.textContent = collapsed ? "展开" : "收起";
+  toggle.setAttribute("aria-expanded", String(!collapsed));
 }
 
 function rpsVisible() {
@@ -1056,16 +1072,12 @@ function renderGame() {
   $("discardCount").textContent = gameState.discard_count ?? 0;
   $("burnedCount").textContent = gameState.burned_count ?? 0;
 
-  $("handHint").textContent = waitingVeto ? "对方正在等待你的否决响应" :
-    myChoice ? "请完成当前功能牌的选择" :
-    myTurn ? (phase === "function" ? "点击功能牌使用，或结束功能牌阶段" : "选择数字牌，再点击棋盘空格") :
-    "等待对手行动";
+  updateHandHint();
 
   renderBoard();
   renderHand();
   renderPendingPanel();
   renderEventLog();
-  animateOpponentDeal();
   animateFunctionPlay();
 
   const canAct = myTurn && !gameState.game_over && !gameState.pending_action && !myChoice;
@@ -1159,8 +1171,6 @@ function reduceMotion() {
 
 function resetAnimationMemory() {
   lastHandIds = new Set();
-  lastOpponentHandCount = null;
-  lastDeckCounts = null;
   lastFunctionKey = null;
   initialDealAnimated = false;
 }
@@ -1273,15 +1283,18 @@ function createCupCell(cup, selectedCard) {
   if (canPlace) button.classList.add("selected-target");
   if (canTarget) button.classList.add("target-option");
   button.disabled = !canPlace && !canTarget;
-  const color = CUP_COLOR_LABELS[cup.color] || cup.color;
-  const index = document.createElement("span");
-  index.className = "cup-index";
-  index.textContent = `第 ${cup.index + 1} 格`;
+  const colorLabel = CUP_COLOR_LABELS[cup.color] || cup.color;
+  const head = document.createElement("span");
+  head.className = "cup-head";
+  const dot = document.createElement("span");
+  dot.className = "cup-color-dot";
+  dot.style.background = COLOR_HEX[cup.color] || "#fff";
   const colorEl = document.createElement("span");
   colorEl.className = "cup-color";
-  colorEl.textContent = color;
+  colorEl.textContent = colorLabel;
   if (COLOR_HEX[cup.color]) colorEl.style.color = COLOR_HEX[cup.color];
-  button.append(index, colorEl);
+  head.append(dot, colorEl);
+  button.append(head);
 
   if (cup.occupied && cup.placed_card) {
     const card = cup.placed_card;
@@ -1298,10 +1311,12 @@ function createCupCell(cup, selectedCard) {
     points.textContent = `${cupPoints(cup)} 分`;
     button.append(placed, ownerEl, points);
   } else {
-    const empty = document.createElement("span");
-    empty.className = "cup-owner";
-    empty.textContent = canPlace ? "点击放置" : (canTarget ? "点击选择" : "空格");
-    button.append(empty);
+    if (canPlace || canTarget) {
+      const action = document.createElement("span");
+      action.className = "cup-owner";
+      action.textContent = canPlace ? "点击放置" : "点击选择";
+      button.append(action);
+    }
     if (canPlace && cup.color !== "normal" && cup.color !== "white") {
       const preview = document.createElement("span");
       const isMatchingColor = cup.color === selectedCard.color;
@@ -1316,11 +1331,53 @@ function createCupCell(cup, selectedCard) {
     if (canPlace) {
       sendAction("play_number", { card_instance_id: selectedNumberCardId, cup_index: cup.index });
       selectedNumberCardId = null;
+      updateHandHint();
       return;
     }
     if (canTarget) applyFunctionTarget(cup);
   });
   return button;
+}
+
+function updateHandHint() {
+  const hintEl = $("handHint");
+  if (!hintEl || !gameState) return;
+  const phase = gameState.phase;
+  const waitingVeto = gameState.pending_action?.target_id === gameState.your_player_id;
+  const myChoice = gameState.your_pending_choice;
+  const myTurn = isMyTurn();
+  const hand = myHand();
+  const canAct = myTurn && !gameState.game_over && !gameState.pending_action && !myChoice;
+  let hint;
+  if (gameState.game_over) {
+    hint = "本局已结束";
+  } else if (waitingVeto) {
+    hint = "对方正在等待你的否决响应";
+  } else if (myChoice) {
+    hint = "请完成当前功能牌的选择";
+  } else if (!canAct) {
+    hint = "等待对手行动";
+  } else if (phase === "function") {
+    if (pendingTargetCard && targetMode()) {
+      hint = `已选「${pendingTargetCard.name}」，点击目标杯位`;
+    } else if (hand.some(card => card.kind === "function" && card.effect_key !== "cancel_opponent_function")) {
+      hint = "点击功能牌使用，或点「结束功能牌阶段」";
+    } else {
+      hint = "当前没有可用的功能牌，点「结束功能牌阶段」继续";
+    }
+  } else if (phase === "number") {
+    const selected = hand.find(card => card.instance_id === selectedNumberCardId);
+    if (selected) {
+      hint = `已选中「${selected.name}」，点击棋盘空格放置`;
+    } else if (hand.some(card => card.kind === "number")) {
+      hint = "选择数字牌，再点击棋盘空格";
+    } else {
+      hint = "当前没有可出的数字牌，点「摸一张数字牌并结束回合」";
+    }
+  } else {
+    hint = "等待对手行动";
+  }
+  hintEl.textContent = hint;
 }
 
 function renderHand() {
@@ -1367,6 +1424,7 @@ function renderHand() {
         selectedNumberCardId = selectedNumberCardId === card.instance_id ? null : card.instance_id;
         renderBoard();
         renderHand();
+        updateHandHint();
       }
     });
     container.append(button);
@@ -1403,28 +1461,6 @@ function animateMyDeals(hand, container, newIds) {
     const target = container.querySelector(`[data-card-id="${id}"]`);
     window.setTimeout(() => flyDealCard("function", target), index * 110);
   });
-}
-
-function animateOpponentDeal() {
-  const count = gameState?.opponent_hand_count ?? 0;
-  const prevCount = lastOpponentHandCount;
-  const prevDecks = lastDeckCounts;
-  lastOpponentHandCount = count;
-  lastDeckCounts = {
-    number: gameState?.number_deck_count ?? 0,
-    function: gameState?.function_deck_count ?? 0,
-  };
-  if (prevCount === null || prevDecks === null) return;
-  const gained = count - prevCount;
-  if (gained <= 0 || reduceMotion()) return;
-  const target = document.querySelector(".opponent-strip");
-  if (!target) return;
-  // 牌堆减少的功能牌优先解释为回合开始补牌，其余按摸数字牌处理。
-  const kind = lastDeckCounts.function < prevDecks.function ? "function" : "number";
-  if (kind !== "function") return;
-  for (let index = 0; index < Math.min(gained, 2); index += 1) {
-    window.setTimeout(() => flyDealCard(kind, target), index * 110);
-  }
 }
 
 function animateFunctionPlay() {
@@ -1632,6 +1668,12 @@ document.querySelectorAll(".rps-btn").forEach(button => {
   });
 });
 
+$("chatToggleBtn").addEventListener("click", () => {
+  const panel = document.querySelector(".chat-panel");
+  if (!panel) return;
+  setChatCollapsed(!panel.classList.contains("collapsed"));
+});
+
 $("chatForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const input = $("chatInput");
@@ -1734,7 +1776,7 @@ async function restoreSavedRoom() {
 
 restoreSavedRoom();
 
-// ---------- 喵喵助手（SuperMew RAG 问答） ----------
+// ---------- 喵喵助手（本地 RAG 问答） ----------
 const AI_CLIENT_KEY = "meow-ai-client-id";
 const AI_SESSION_KEY = "meow-ai-session-id";
 const AI_INPUT_MAX = 300;

@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>喵喵牌 · 知识库管理</title>
+  <style>
+    :root {
+      --bg: #f6f3ea;
+      --card: #ffffff;
+      --text: #2f2a24;
+      --muted: #8c8377;
+      --line: #e6e0d3;
+      --accent: #c9773a;
+      --danger: #c04b3f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    .page {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 40px 20px 60px;
+    }
+    h1 { font-size: 24px; margin: 0 0 6px; }
+    .sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    input[type="file"] { flex: 1; min-width: 220px; }
+    button {
+      border: none;
+      border-radius: 9px;
+      padding: 9px 16px;
+      font-size: 14px;
+      cursor: pointer;
+      background: var(--accent);
+      color: #fff;
+    }
+    button:disabled { opacity: .55; cursor: default; }
+    button.ghost {
+      background: transparent;
+      border: 1px solid var(--line);
+      color: var(--text);
+    }
+    button.danger { background: transparent; color: var(--danger); border: 1px solid #ecc9c4; padding: 5px 10px; }
+    .hint { font-size: 13px; color: var(--muted); margin-top: 10px; }
+    .hint.error { color: var(--danger); }
+    .hint.ok { color: #2f7d4f; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 500; }
+    td.num { color: var(--muted); }
+    .empty { color: var(--muted); font-size: 14px; padding: 12px 0; }
+    .status { font-size: 14px; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #bbb; margin-right: 6px; }
+    .dot.on { background: #46a05f; }
+    .dot.off { background: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1>喵喵牌 · 知识库管理</h1>
+    <p class="sub">上传规则文档后，页面右下角的「问 AI」会基于这些内容回答。支持 PDF、Word、Excel。</p>
+
+    <div class="card">
+      <div class="status"><span id="statusDot" class="dot"></span><span id="statusText">正在检查知识库…</span></div>
+    </div>
+
+    <div class="card">
+      <form id="uploadForm" class="row">
+        <input id="fileInput" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx" required />
+        <button id="uploadBtn" type="submit">上传并入库</button>
+        <button id="refreshBtn" class="ghost" type="button">刷新列表</button>
+      </form>
+      <div id="uploadHint" class="hint"></div>
+    </div>
+
+    <div class="card">
+      <table>
+        <thead>
+          <tr><th>文件名</th><th>类型</th><th>分块数</th><th></th></tr>
+        </thead>
+        <tbody id="docBody"></tbody>
+      </table>
+      <div id="emptyHint" class="empty" style="display:none">知识库中还没有文档。</div>
+    </div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById("fileInput");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const uploadHint = document.getElementById("uploadHint");
+    const docBody = document.getElementById("docBody");
+    const emptyHint = document.getElementById("emptyHint");
+
+    function setHint(text, type) {
+      uploadHint.textContent = text || "";
+      uploadHint.className = "hint" + (type ? " " + type : "");
+    }
+
+    function renderDocuments(documents) {
+      docBody.replaceChildren();
+      emptyHint.style.display = documents.length ? "none" : "block";
+      for (const doc of documents) {
+        const tr = document.createElement("tr");
+        const name = document.createElement("td");
+        name.textContent = doc.filename;
+        const type = document.createElement("td");
+        type.textContent = doc.file_type || "-";
+        const count = document.createElement("td");
+        count.className = "num";
+        count.textContent = doc.chunk_count;
+        const action = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.className = "danger";
+        btn.type = "button";
+        btn.textContent = "删除";
+        btn.addEventListener("click", () => removeDocument(doc.filename));
+        action.append(btn);
+        tr.append(name, type, count, action);
+        docBody.append(tr);
+      }
+    }
+
+    async function loadStatus() {
+      const dot = document.getElementById("statusDot");
+      const text = document.getElementById("statusText");
+      try {
+        const response = await fetch("/api/ai/status");
+        const data = await response.json();
+        if (data.available) {
+          dot.className = "dot on";
+          text.textContent = `知识库可用，已入库 ${data.document_count || 0} 个文档`;
+        } else {
+          dot.className = "dot off";
+          text.textContent = data.detail || "知识库不可用";
+        }
+      } catch {
+        dot.className = "dot off";
+        text.textContent = "无法连接后端服务";
+      }
+    }
+
+    async function loadDocuments() {
+      try {
+        const response = await fetch("/api/knowledge/documents");
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || `请求失败（${response.status}）`);
+        renderDocuments(data.documents || []);
+      } catch (error) {
+        renderDocuments([]);
+        emptyHint.style.display = "block";
+        emptyHint.textContent = error.message || "读取文档列表失败";
+      }
+    }
+
+    async function removeDocument(filename) {
+      if (!confirm(`确定删除「${filename}」的向量数据吗？本地文件会保留。`)) return;
+      try {
+        const response = await fetch(`/api/knowledge/documents/${encodeURIComponent(filename)}`, {
+          method: "DELETE",
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || `删除失败（${response.status}）`);
+        setHint(`已删除 ${filename}`, "ok");
+        await loadDocuments();
+        await loadStatus();
+      } catch (error) {
+        setHint(error.message || "删除失败", "error");
+      }
+    }
+
+    document.getElementById("uploadForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const file = fileInput.files[0];
+      if (!file) return;
+      uploadBtn.disabled = true;
+      setHint("正在解析文档并写入知识库，首次运行需要加载嵌入模型，请稍候…");
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        const response = await fetch("/api/knowledge/documents", {
+          method: "POST",
+          body: formData,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || `上传失败（${response.status}）`);
+        setHint(data.message || "上传成功", "ok");
+        fileInput.value = "";
+        await loadDocuments();
+        await loadStatus();
+      } catch (error) {
+        setHint(error.message || "上传失败", "error");
+      } finally {
+        uploadBtn.disabled = false;
+      }
+    });
+
+    document.getElementById("refreshBtn").addEventListener("click", () => {
+      void loadStatus();
+      void loadDocuments();
+    });
+
+    void loadStatus();
+    void loadDocuments();
+  </script>
+</body>
+</html>

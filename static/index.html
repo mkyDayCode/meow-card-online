@@ -16,7 +16,7 @@
     </header>
 
     <section id="lobby" class="panel lobby-panel">
-      <div class="hero-cat">🐱</div>
+      <img class="hero-cat" src="/static/hero-cat.jpg" alt="喵喵牌头像" width="104" height="104">
       <h1>和朋友来一场喵喵对决</h1>
       <p class="intro">创建房间后，把邀请码发给好友。</p>
       <label class="field-label" for="nickname">你的昵称</label>
@@ -52,7 +52,10 @@
           <div>
             <strong>房间聊天</strong>
           </div>
-          <span id="chatHint" class="chat-hint">好友加入后即可开始聊天</span>
+          <div class="chat-heading-actions">
+            <span id="chatHint" class="chat-hint">好友加入后即可开始聊天</span>
+            <button id="chatToggleBtn" class="chat-toggle-btn" type="button" aria-expanded="true" aria-controls="chatMessages">收起</button>
+          </div>
         </div>
         <div id="chatMessages" class="chat-messages" aria-live="polite">
           <p class="chat-empty">还没有消息，打个招呼吧～</p>
@@ -225,6 +228,7 @@
       <button id="aiSendBtn" class="primary-btn" type="submit">发送</button>
     </form>
     <p id="aiHint" class="ai-hint" aria-live="polite"></p>
+    <p class="ai-hint"><a href="/knowledge" target="_blank" rel="noopener">管理知识库文档</a></p>
   </aside>
 
   <div id="fxLayer" class="fx-layer" aria-hidden="true"></div>
